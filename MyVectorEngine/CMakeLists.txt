@@ -10,7 +10,8 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 add_library(vecengine STATIC
     src/hnsw.cpp
     src/ivf_pq.cpp
-    src/distance_scalar.cpp
+    src/distance.cpp
+    src/brute_index.cpp
 )
 
 target_include_directories(vecengine
@@ -20,6 +21,18 @@ target_include_directories(vecengine
         ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
 
-target_compile_options(vecengine PRIVATE
-    -Wall -Wextra -Wpedantic
-)
+if(MSVC)
+    target_compile_options(vecengine PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(vecengine PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+option(VECENGINE_BUILD_TESTS "Build vecengine unit tests" ON)
+
+if(VECENGINE_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
