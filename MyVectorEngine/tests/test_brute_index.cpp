@@ -10,12 +10,13 @@
 #include <vector>
 
 // Contract of BruteIndex::search(x, k) that these tests pin down:
-//   - returns (distances, labels), both shaped exactly [x.size()][k];
+//   - add() and search() take flat buffers: vectors back to back, d floats each;
+//   - returns (distances, labels), both shaped exactly [x.size() / d][k];
 //   - distances are squared L2, i.e. exactly distance::l2;
 //   - each row is sorted nearest-first;
 //   - labels are insertion-order ids (0-based, continuing across add() calls);
 //   - when fewer than k vectors are stored, the unused slots have label -1;
-//   - k == 0 and vectors whose size differs from d are rejected with
+//   - k == 0, and buffers whose length is not a multiple of d, are rejected with
 //     std::invalid_argument.
 //
 // Deliberately left unspecified (the implementation may choose):
@@ -26,19 +27,27 @@
 
 namespace {
 
-using Matrix = std::vector<std::vector<float>>;
-using Ids = std::vector<std::int64_t>;
+using vecengine::Ids;
+using vecengine::Matrix;
+using Floats = std::vector<float>;
 
 constexpr float kEps = 1e-5f;
 constexpr std::int64_t kNoLabel = -1;
 
 // Points on a line: id i sits at (i, 0). Distinct distances from most queries.
-Matrix linePoints(std::size_t n) {
-    Matrix pts;
+Floats linePoints(std::size_t n) {
+    Floats pts;
     for (std::size_t i = 0; i < n; ++i) {
-        pts.push_back({static_cast<float>(i), 0.0f});
+        pts.insert(pts.end(), {static_cast<float>(i), 0.0f});
     }
     return pts;
+}
+
+// Lays the rows of m end to end, the layout search() expects for queries.
+Floats flatten(const Matrix& m) {
+    Floats out;
+    for (const auto& row : m) out.insert(out.end(), row.begin(), row.end());
+    return out;
 }
 
 Ids sorted(Ids v) {
@@ -55,13 +64,13 @@ Ids sorted(Ids v) {
 TEST(BruteIndex, KZeroThrows) {
     BruteIndex index(2);
     index.add(linePoints(5));
-    EXPECT_THROW(index.search({{1.0f, 0.0f}}, 0), std::invalid_argument);
+    EXPECT_THROW(index.search(Floats{1.0f, 0.0f}, 0), std::invalid_argument);
 }
 
 TEST(BruteIndex, KLargerThanIndexPadsWithMinusOne) {
     BruteIndex index(2);
     index.add(linePoints(3));
-    auto [dists, labels] = index.search({{0.0f, 0.0f}}, 5);
+    auto [dists, labels] = index.search(Floats{0.0f, 0.0f}, 5);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(dists.size(), 1u);
@@ -76,7 +85,7 @@ TEST(BruteIndex, KLargerThanIndexPadsWithMinusOne) {
 TEST(BruteIndex, EveryRowHasExactlyKColumns) {
     BruteIndex index(2);
     index.add(linePoints(10));
-    auto [dists, labels] = index.search({{0.0f, 0.0f}, {5.0f, 0.0f}, {9.0f, 9.0f}}, 4);
+    auto [dists, labels] = index.search(Floats{0.0f, 0.0f,  5.0f, 0.0f,  9.0f, 9.0f}, 4);
 
     ASSERT_EQ(labels.size(), 3u);
     ASSERT_EQ(dists.size(), 3u);
@@ -93,7 +102,7 @@ TEST(BruteIndex, EveryRowHasExactlyKColumns) {
 TEST(BruteIndex, ExactMatchIsNearestWithZeroDistance) {
     BruteIndex index(2);
     index.add(linePoints(10));
-    auto [dists, labels] = index.search({{4.0f, 0.0f}}, 1);
+    auto [dists, labels] = index.search(Floats{4.0f, 0.0f}, 1);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(dists.size(), 1u);
@@ -108,7 +117,7 @@ TEST(BruteIndex, ReturnsKNearestSortedNearestFirstWithSquaredDistances) {
     index.add(linePoints(10));
     // Query at x=2.1 -> nearest are 2 (0.1), 3 (0.9), 1 (1.1), 4 (1.9);
     // squared distances 0.01, 0.81, 1.21, 3.61.
-    auto [dists, labels] = index.search({{2.1f, 0.0f}}, 4);
+    auto [dists, labels] = index.search(Floats{2.1f, 0.0f}, 4);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(dists.size(), 1u);
@@ -124,9 +133,9 @@ TEST(BruteIndex, ReturnsKNearestSortedNearestFirstWithSquaredDistances) {
 TEST(BruteIndex, DistancesAreSquaredL2ToReturnedVectors) {
     BruteIndex index(3);
     Matrix data{{1.0f, 2.0f, 3.0f}, {-1.0f, 0.0f, 4.0f}, {5.0f, 5.0f, 5.0f}, {0.0f, 0.0f, 0.0f}};
-    index.add(data);
+    index.add(flatten(data));
     std::vector<float> q{0.5f, 1.0f, 2.0f};
-    auto [dists, labels] = index.search({q}, data.size());
+    auto [dists, labels] = index.search(q, data.size());
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(dists.size(), 1u);
@@ -142,8 +151,8 @@ TEST(BruteIndex, DistancesAreSquaredL2ToReturnedVectors) {
 TEST(BruteIndex, TiedNeighboursAreAllReturnedBeforeFartherOnes) {
     BruteIndex index(2);
     // Ids 0..3 are all at squared distance 1 from the origin; id 4 is farther.
-    index.add({{0.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {-1.0f, 0.0f}, {2.0f, 0.0f}});
-    auto [dists, labels] = index.search({{0.0f, 0.0f}}, 5);
+    index.add(Floats{0.0f, 1.0f,  1.0f, 0.0f,  0.0f, -1.0f,  -1.0f, 0.0f,  2.0f, 0.0f});
+    auto [dists, labels] = index.search(Floats{0.0f, 0.0f}, 5);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(labels[0].size(), 5u);
@@ -155,8 +164,8 @@ TEST(BruteIndex, TiedNeighboursAreAllReturnedBeforeFartherOnes) {
 
 TEST(BruteIndex, TieAtCutoffKeepsDistinctTiedCandidates) {
     BruteIndex index(2);
-    index.add({{0.0f, 1.0f}, {1.0f, 0.0f}, {0.0f, -1.0f}, {-1.0f, 0.0f}});
-    auto [dists, labels] = index.search({{0.0f, 0.0f}}, 2);
+    index.add(Floats{0.0f, 1.0f,  1.0f, 0.0f,  0.0f, -1.0f,  -1.0f, 0.0f});
+    auto [dists, labels] = index.search(Floats{0.0f, 0.0f}, 2);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(labels[0].size(), 2u);
@@ -171,8 +180,8 @@ TEST(BruteIndex, TieAtCutoffKeepsDistinctTiedCandidates) {
 
 TEST(BruteIndex, DuplicateVectorsAreAllReturned) {
     BruteIndex index(2);
-    index.add({{3.0f, 3.0f}, {1.0f, 1.0f}, {1.0f, 1.0f}});
-    auto [dists, labels] = index.search({{1.0f, 1.0f}}, 3);
+    index.add(Floats{3.0f, 3.0f,  1.0f, 1.0f,  1.0f, 1.0f});
+    auto [dists, labels] = index.search(Floats{1.0f, 1.0f}, 3);
 
     ASSERT_EQ(labels.size(), 1u);
     ASSERT_EQ(labels[0].size(), 3u);
@@ -188,7 +197,7 @@ TEST(BruteIndex, DuplicateVectorsAreAllReturned) {
 TEST(BruteIndex, MultipleQueriesAreAnsweredIndependently) {
     BruteIndex index(2);
     index.add(linePoints(10));
-    auto [dists, labels] = index.search({{0.2f, 0.0f}, {8.7f, 0.0f}, {5.0f, 0.4f}}, 2);
+    auto [dists, labels] = index.search(Floats{0.2f, 0.0f,  8.7f, 0.0f,  5.0f, 0.4f}, 2);
 
     ASSERT_EQ(labels.size(), 3u);
     ASSERT_EQ(dists.size(), 3u);
@@ -206,9 +215,9 @@ TEST(BruteIndex, MultipleQueriesAreAnsweredIndependently) {
 
 TEST(BruteIndex, IdsContinueAcrossMultipleAdds) {
     BruteIndex index(2);
-    index.add({{0.0f, 0.0f}, {1.0f, 0.0f}});
-    index.add({{10.0f, 0.0f}, {11.0f, 0.0f}});
-    auto [dists, labels] = index.search({{10.9f, 0.0f}}, 2);
+    index.add(Floats{0.0f, 0.0f,  1.0f, 0.0f});
+    index.add(Floats{10.0f, 0.0f,  11.0f, 0.0f});
+    auto [dists, labels] = index.search(Floats{10.9f, 0.0f}, 2);
 
     ASSERT_EQ(labels.size(), 1u);
     EXPECT_EQ(labels[0], (Ids{3, 2}));
@@ -219,7 +228,7 @@ TEST(BruteIndex, AddingNoVectorsDoesNotShiftIds) {
     index.add({});
     index.add(linePoints(3));
     index.add({});
-    auto [dists, labels] = index.search({{0.0f, 0.0f}}, 4);
+    auto [dists, labels] = index.search(Floats{0.0f, 0.0f}, 4);
 
     ASSERT_EQ(labels.size(), 1u);
     EXPECT_EQ(labels[0], (Ids{0, 1, 2, kNoLabel}));
@@ -231,24 +240,24 @@ TEST(BruteIndex, AddingNoVectorsDoesNotShiftIds) {
 
 TEST(BruteIndex, AddWithWrongDimensionThrowsEvenWhenEmpty) {
     BruteIndex index(3);
-    EXPECT_THROW(index.add({{1.0f, 2.0f}}), std::invalid_argument);
+    EXPECT_THROW(index.add(Floats{1.0f, 2.0f}), std::invalid_argument);
 }
 
 TEST(BruteIndex, AddWithWrongDimensionThrowsAfterExistingData) {
     BruteIndex index(2);
     index.add(linePoints(3));
-    EXPECT_THROW(index.add({{1.0f, 2.0f, 3.0f}}), std::invalid_argument);
+    EXPECT_THROW(index.add(Floats{1.0f, 2.0f, 3.0f}), std::invalid_argument);
 }
 
-TEST(BruteIndex, AddWithMixedDimensionsThrows) {
+TEST(BruteIndex, AddWithTrailingPartialVectorThrows) {
     BruteIndex index(2);
-    EXPECT_THROW(index.add({{1.0f, 2.0f}, {1.0f, 2.0f, 3.0f}}), std::invalid_argument);
+    EXPECT_THROW(index.add(Floats{1.0f, 2.0f,  1.0f, 2.0f, 3.0f}), std::invalid_argument);
 }
 
 TEST(BruteIndex, SearchWithWrongDimensionThrows) {
     BruteIndex index(2);
     index.add(linePoints(3));
-    EXPECT_THROW(index.search({{1.0f, 2.0f, 3.0f}}, 1), std::invalid_argument);
+    EXPECT_THROW(index.search(Floats{1.0f, 2.0f, 3.0f}, 1), std::invalid_argument);
 }
 
 // ---------------------------------------------------------------------------
@@ -274,8 +283,8 @@ TEST(BruteIndex, MatchesReferenceOnRandomData) {
     Matrix queries = randomMatrix(nq);
 
     BruteIndex index(d);
-    index.add(data);
-    auto [dists, labels] = index.search(queries, k);
+    index.add(flatten(data));
+    auto [dists, labels] = index.search(flatten(queries), k);
 
     ASSERT_EQ(labels.size(), nq);
     ASSERT_EQ(dists.size(), nq);

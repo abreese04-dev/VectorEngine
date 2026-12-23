@@ -1,7 +1,8 @@
 #include "distance.hpp"
 #include <cmath>
+#include <iostream>
 
-float distance::l2(const std::vector<float>& a, const std::vector<float>& b) {
+float distance::l2(std::span<const float> a, std::span<const float> b) {
     float sum = 0.0;
     for (size_t i = 0; i < a.size(); ++i) {
         float diff = a[i] - b[i];
@@ -10,7 +11,7 @@ float distance::l2(const std::vector<float>& a, const std::vector<float>& b) {
     return sum;
 }
 
-float distance::inner_product(const std::vector<float>& a, const std::vector<float>& b) {
+float distance::inner_product(std::span<const float> a, std::span<const float> b) {
     float sum = 0.0;
     for (size_t i = 0; i < a.size(); ++i) {
         sum += a[i] * b[i];

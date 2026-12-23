@@ -1,5 +1,7 @@
 #pragma once
 
+#include "types.hpp"
+
 #include <vector>
 #include <tuple>
 #include <cstddef>
@@ -9,9 +11,9 @@
 class BruteIndex {
 public:
 	BruteIndex(std::size_t d) : d(d) {}
-	void add(const std::vector<std::vector<float>>& v);
-	std::tuple<std::vector<std::vector<float>>, std::vector<std::vector<std::int64_t>>> search(const std::vector<std::vector<float>>& x, std::size_t k) const;
+	void add(std::span<const float> x);
+	std::tuple < vecengine::Matrix, std::vector<vecengine::Ids> > search(std::span<const float> x, std::size_t k) const;
 private:
 	std::size_t d;
-	std::vector<std::vector<float>> storage;
+	std::vector<float> storage;
 };

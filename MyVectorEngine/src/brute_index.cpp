@@ -1,5 +1,6 @@
 #include "brute_index.hpp"
 #include "distance.hpp"
+#include "types.hpp"
 
 #include <queue>
 #include <functional>
@@ -7,45 +8,37 @@
 #include <algorithm>
 #include <ranges>
 
-namespace {
-	using Matrix = std::vector<std::vector<float>>;
-}
-
-void BruteIndex::add(const std::vector<std::vector<float>>& x) { 
+void BruteIndex::add(std::span<const float> x) {
 	if (x.empty()) {
 		return;
-	} 
-	if (!std::ranges::all_of(x, [this](const auto& v) {
-		return v.size() == d;
-		})) {
+	}
+	if (x.size() % d != 0) {
 		throw std::invalid_argument("Dimension mismatch.");
 	}
-	storage.insert(storage.end(), x.begin(), x.end()); 
+	storage.insert(storage.end(), x.begin(), x.end());
 }
 
-std::tuple < std::vector<std::vector<float>>, std::vector < std::vector < std::int64_t >> > BruteIndex::search(const std::vector<std::vector<float>>& x, std::size_t k) const {
+std::tuple < vecengine::Matrix, std::vector<vecengine::Ids> > BruteIndex::search(std::span<const float> x, std::size_t k) const {
 	if (storage.empty()) {
 		throw std::runtime_error("Storage is empty. Add vectors before searching.");
-	} 
+	}
 	if (x.empty()) {
 		throw std::invalid_argument("Input vectors for search are empty.");
 	}
-	if (!std::ranges::all_of(x, [this](const auto& v) {
-		return v.size() == d;
-		})) {
+	if (x.size() % d != 0) {
 		throw std::invalid_argument("Dimension mismatch.");
 	}
 	if (k == 0) {
 		throw std::invalid_argument("k must be greater than 0.");
 	}
 
-	std::vector<std::vector<float>> results;
-	std::vector<std::vector<std::int64_t>> indices;
+	vecengine::Matrix results;
+	std::vector<vecengine::Ids> indices;
 
-	for (auto const& query_vector : x) {
+	for (std::size_t j = 0; j < x.size() / d; ++j) {
 		std::priority_queue<std::pair<float, std::int64_t>> maxHeap;
-		for (std::size_t i = 0; i < storage.size(); ++i) {
-			float dist = distance::l2(query_vector, storage[i]);
+		for (std::size_t i = 0; i < storage.size() / d; ++i) {
+			float dist = distance::l2(x.subspan(j * d, d), std::span(storage).subspan(i * d, d));
 			maxHeap.push(std::make_pair(dist, i));
 			if (maxHeap.size() > k) {
 				maxHeap.pop();
@@ -53,7 +46,7 @@ std::tuple < std::vector<std::vector<float>>, std::vector < std::vector < std::i
 		}
 
 		std::vector<float> res;
-		std::vector<std::int64_t> index;
+		vecengine::Ids index;
 		while (!maxHeap.empty()) {
 			auto [dist, i] = maxHeap.top();
 			maxHeap.pop();
@@ -63,13 +56,13 @@ std::tuple < std::vector<std::vector<float>>, std::vector < std::vector < std::i
 		std::reverse(res.begin(), res.end());
 		std::reverse(index.begin(), index.end());
 
-		if(res.size() < k && index.size() < k){
+		if (res.size() < k && index.size() < k) {
 			res.resize(k, -1);
 			index.resize(k, -1);
 		}
 
-		results.push_back(res);
-		indices.push_back(index);
+		results.emplace_back(res);
+		indices.emplace_back(index);
 	}
 
 	return std::make_tuple(results, indices);

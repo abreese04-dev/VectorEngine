@@ -33,7 +33,7 @@ TEST(DistanceL2, ThreeFourFiveTriangleIsSquared) {
 
 TEST(DistanceL2, SingleDimensionIsSquaredDifference) {
     // (2 - (-5))^2 = 49
-    EXPECT_NEAR(distance::l2({2.0f}, {-5.0f}), 49.0f, kEps);
+    EXPECT_NEAR(distance::l2(std::vector<float>{2.0f}, std::vector<float>{-5.0f}), 49.0f, kEps);
 }
 
 TEST(DistanceL2, IsSymmetric) {
